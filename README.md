@@ -1,19 +1,42 @@
-# MyDX Remote Agent
+# MyDX Remote Agent 0.9.0
 
-Terminal-only fork of Desktop Commander MCP 0.3.9 (upstream revision f293ae3). Requires Node.js 22.12 or newer with npm. Run in Terminal or Windows CMD:
+This terminal client uses the Desktop Commander MCP 0.3.9 engine (upstream revision f293ae3). It requires Node.js 22.12 or newer with npm. Use the versioned command in Devices once the gateway operator has installed the matching bundle.
 
 ```sh
-npx --yes --allow-remote=root --package=https://mcp.skyfalcon.ir/download/mydx-remote-agent-0.8.1.tgz mydx
+npx --yes --allow-remote=root --package=https://mcp.skyfalcon.ir/download/mydx-remote-agent-0.9.0.tgz mydx
 ```
 
-Sign in to MyDX in the browser, compare the code with the terminal, then approve. Verify the displayed account. Desktop Commander file settings apply by default, including any existing allowedDirectories. With the default empty list, file access follows OS permissions. Append --allow-dir PATH for an optional file scope. Authorized clients can invoke tools without a prompt per call. Commands run with your OS permissions and can access paths outside the file-tool folder. Verify only your own device and trusted account. Close the terminal or press Ctrl+C when finished. Run the same command again to reconnect without the browser. Remembered grants rotate on reconnect and have no fixed expiry. Clear the Remember checkbox or append --no-persist-session for temporary use. Append --logout to forget this device or revoke it in Devices. The rotating credential lives in ~/.mydx/mydx-direct-session.json. Keep it private. No Python client, saved vendor sessions or background installation required.
+Open the full verification link in a trusted browser, sign in, match the code and verify the computer. Check the account printed in the terminal. Only approve your own devices. While this terminal is connected, authorized clients can run commands and modify files with your OS permissions without a prompt for each operation. File-tool settings do not isolate shell commands.
 
-## Build from source
+## Connection and access
+
+- Press Ctrl+C, close the terminal or use `shutdown` with the selected device and confirmation in MyDX to disconnect. The computer stays on. Re-run the command to reconnect a remembered device. The rotating grant is stored in `~/.mydx/mydx-direct-session.json` and has no fixed expiry. Keep this file private.
+- Clear **Remember** in the browser or append `--no-persist-session` for temporary use. Append `--logout` to remove remembered access or revoke the device in MyDX.
+- During a temporary outage the client retries heartbeat, poll, acknowledgment and result delivery with backoff. The agent waits for the gateway to acknowledge a job before running it. It keeps the result in memory until the gateway accepts it or the request expires. Lost responses do not cause the agent to execute the tool again. Recovery depends on the client remaining open and the grant, session and request being valid. If a request times out, check the device and call history before repeating it.
+- On macOS the agent uses `caffeinate` to prevent idle system sleep while connected. Append `--allow-sleep` to keep normal idle sleep behavior.
+
+## Files and settings
+
+By default, file tools use your existing Desktop Commander settings. An empty directory list permits paths accessible to your OS account. Append `--allow-dir PATH` to use an isolated engine configuration for a particular folder. A remote setting cannot change this folder. Settings made in this isolated configuration last for that session.
+
+`preview_file` accepts an absolute path. Text and Markdown use UTF-8 and are capped at 256 KiB. PNG, JPEG, GIF and WebP previews accept files up to 2 MiB. Symlink targets must be in scope. For a larger result, request a smaller range with a file tool.
+
+Before changing settings, use `get_config` to check the selected device. A `set_config_value` request requires separate approval in the MyDX workspace. Verify the proposed value and device before approving it, then check the original request with `get_tool_result`. Configurable fields are the read and write line limits (1–100000), a supported default shell and 1–32 absolute paths to existing directories below the filesystem root. Blocked commands and telemetry cannot be changed through this tool.
+
+## Diagnostics
+
+Append `--report` to run a standalone health check. It sends the OS family, Node major, MyDX version, stage and HTTP status (0 if unavailable) to the MyDX gateway and prints a report ID. It does not open a session or send logs, credentials, command arguments, filenames or the computer name. A working connection is required to receive the ID.
+
+## Build and test
+
+The fork's source is in `upstream/src/remote-device/mydx.ts`. Build from the project root using the included package script.
+
 ```sh
 cd upstream
 npm ci
-npm pack --ignore-scripts
-node dist/remote-device/mydx.js
+cd ..
+node pack.mjs
+node test-transport.mjs
 ```
 
-The MyDX bin uses the existing DeviceAuthenticator (S256 browser flow) and DesktopCommanderIntegration (local engine and tool calls). The new MyDX transport is in src/remote-device/mydx.ts. The origin is pinned to https://mcp.skyfalcon.ir. The original hosted-service trust list and credentials are separate. The backend receives device and tool metadata and relays approved requests and responses. No vendor Supabase project or MQTT service is needed. See upstream/LICENSE for the original MIT license.
+The test uses temporary files, a mock engine and a simulated gateway. To test the built client interactively, run `node upstream/dist/remote-device/mydx.js` in your own terminal. The client uses DeviceAuthenticator for the S256 browser flow and DesktopCommanderIntegration for tool calls. The service origin is pinned to https://mcp.skyfalcon.ir and is separate from the vendor's credentials. See upstream/LICENSE for the original MIT license.
