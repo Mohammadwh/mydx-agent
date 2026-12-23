@@ -17,3 +17,5 @@ ssh.txt
 admin-access.txt
 *.pem
 *.key
+
+/artifacts/
