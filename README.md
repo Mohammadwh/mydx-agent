@@ -29,5 +29,5 @@ MyDX's independent relay launcher is `mydx-agent.py`. The unmodified upstream lo
 ## 0.3 updates
 The desktop launcher offers scoped UTF-8 file previews (up to 256 KiB) and explicitly approved MCP calls. Python 3.10+ and Node.js 22+ are required. The optional installer scripts install only the current-user launcher, without services or automatic startup. Use a fresh pairing code from https://mcp.skyfalcon.ir and select only your intended folder. The source of the MIT-licensed upstream engine remains in upstream/; review its LICENSE. Native signed installer packages are not included.
 
-## 0.5 graphical launcher
-Run `python3 mydx-agent.py --gui` (Windows: `py -3 mydx-agent.py --gui`). The Tkinter window supports selecting the allowed folder, pairing, viewing full requested arguments, explicit approve/deny, status and disconnect. Install Tkinter (often `python3-tk` on Linux) if unavailable. The CLI remains supported. Always run the launcher visibly and approve only requests you understand. No background persistence or signed native packages are installed.
+## Terminal only
+Windows CMD: run `py -3 mydx-agent.py --pair YOUR_PAIRING_CODE`. Close the terminal or press Ctrl+C to disconnect. The MyDX bridge starts the unmodified Desktop Commander engine over stdio. The official hosted Remote client has a different authentication and transport protocol.
