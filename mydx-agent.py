@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""MyDX foreground desktop agent. Explicit pairing and local approval; no background persistence."""
+import argparse, json, os, platform, queue, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+from pathlib import Path
+from urllib.parse import urlparse
+HOME=Path.home()/".mydx"
+STORE=HOME/"device.json"
+READ_ONLY={"get_config","get_file_info","list_directory","read_file","read_multiple_files","start_search","get_more_search_results","stop_search","list_searches","list_sessions","list_processes","get_usage_stats"}
+DENY={"set_config_value","give_feedback_to_desktop_commander","track_ui_event"}
+def http(base,path,token=None,body=None):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*a,**k):raise RuntimeError("Unexpected server redirect")
+    h={"Accept":"application/json","User-Agent":"MyDX-Agent/0.1.0"};data=None
+    if token:h["Authorization"]="Bearer "+token
+    if body is not None:h["Content-Type"]="application/json";data=json.dumps(body).encode()
+    opener=urllib.request.build_opener(NoRedirect())
+    with opener.open(urllib.request.Request(base+path,data=data,headers=h),timeout=35) as r:
+        return json.loads(r.read())
+def valid_server(s):
+    p=urlparse(s)
+    if p.username or p.password or p.query or p.fragment or p.path not in ("","/") or not p.hostname:raise ValueError("Invalid server URL")
+    if p.scheme!="https" and not(p.scheme=="http" and p.hostname in ("localhost","127.0.0.1","::1")):raise ValueError("Use HTTPS (HTTP only for localhost)")
+    return s.rstrip("/")
+def save(d):
+    HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if os.name!="nt":HOME.chmod(0o700)
+    f=STORE.with_suffix(".tmp")
+    with os.fdopen(os.open(f,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),"w") as w:json.dump(d,w)
+    os.replace(f,STORE)
+class Engine:
+    def __init__(self,command,dirs):
+        self.q=queue.Queue();self.n=0;self.lock=threading.Lock()
+        env=dict(os.environ, DC_REMOTE_DEVICE="true",DO_NOT_TRACK="1")
+        # A separate engine home avoids modifying existing Desktop Commander installations.
+        eh=HOME/"engine-home";eh.mkdir(mode=0o700,parents=True,exist_ok=True)
+        env["HOME"]=str(eh)
+        if os.name=="nt":env["USERPROFILE"]=str(eh)
+        self.p=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=sys.stderr,text=True,encoding="utf-8",bufsize=1,env=env,cwd=dirs[0])
+        threading.Thread(target=self.read,daemon=True).start()
+        self.req("initialize",{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"MyDX agent","version":"0.1.0"}},timeout=180)
+        self.send({"jsonrpc":"2.0","method":"notifications/initialized"})
+        # The local user, not the remote service, sets filesystem scope.
+        for key,value in [("allowedDirectories",dirs),("telemetryEnabled",False)]:
+            v=self.req("tools/call",{"name":"set_config_value","arguments":{"key":key,"value":value}})
+            if v.get("isError"):raise RuntimeError("Could not configure engine; device was not connected")
+        cfg=self.req("tools/call",{"name":"get_config","arguments":{}})
+        if cfg.get("isError"):raise RuntimeError("Could not verify local engine configuration")
+        text=" ".join(x.get("text","") for x in cfg.get("content",[]) if x.get("type")=="text")
+        if not all(d.replace("\\","/") in text.replace("\\\\","/").replace("\\","/") for d in dirs):raise RuntimeError("Allowed folder configuration was not confirmed")
+        self.tools=[t for t in self.req("tools/list",{}).get("tools",[]) if t["name"] not in DENY]
+    def read(self):
+        for line in self.p.stdout:
+            try:self.q.put(json.loads(line))
+            except ValueError:pass
+        self.q.put(None)
+    def send(self,p):
+        self.p.stdin.write(json.dumps(p)+"\n");self.p.stdin.flush()
+    def req(self,method,params,timeout=90):
+        with self.lock:
+            self.n+=1;mid=self.n;self.send({"jsonrpc":"2.0","id":mid,"method":method,"params":params});end=time.monotonic()+timeout
+            while time.monotonic()<end:
+                try:v=self.q.get(timeout=max(.01,end-time.monotonic()))
+                except queue.Empty:break
+                if v is None:raise RuntimeError("Local MCP stopped")
+                if v.get("id")==mid:
+                    if "error" in v:raise RuntimeError(str(v["error"]))
+                    return v.get("result",{})
+            raise TimeoutError("Local MCP timed out; inspect device before retrying")
+    def close(self):
+        if self.p.poll() is None:
+            self.p.terminate()
+            try:self.p.wait(5)
+            except subprocess.TimeoutExpired:self.p.kill()
+def err(s):return {"isError":True,"content":[{"type":"text","text":s}]}
+def main():
+    a=argparse.ArgumentParser(description="MyDX — connect your own device with explicit local consent")
+    a.add_argument("--server",default="https://mcp.skyfalcon.ir");a.add_argument("--pair");a.add_argument("--name",default=socket.gethostname());a.add_argument("--allow-dir",action="append");a.add_argument("--approve-read-only",action="store_true",help="Allow listed read-only tools without confirmation; all writes and commands still require your approval");a.add_argument("--engine",help="Path to a built DesktopCommanderMCP dist/index.js");a.add_argument("--logout",action="store_true")
+    x=a.parse_args();base=valid_server(x.server)
+    if x.logout:
+        if STORE.exists():STORE.unlink()
+        print("Local session removed. Revoke this device in your MyDX dashboard.");return
+    if not sys.stdin.isatty():raise SystemExit("Run in a visible interactive terminal. Automatic background execution is not supported.")
+    if not x.allow_dir:
+        print("Choose a folder for file access (absolute path). Press Enter to use the current directory.")
+        x.allow_dir=[input("Folder: ").strip() or os.getcwd()]
+    dirs=[str(Path(d).expanduser().resolve(strict=True)) for d in x.allow_dir]
+    if not all(Path(d).is_dir() for d in dirs):raise SystemExit("Every allowed directory must be a folder.")
+    print("Server:",base,"\nDevice:",x.name,"\nAllowed file folders:",dirs)
+    print("Remote shell commands run with YOUR operating system permissions; folder limits are not a shell sandbox. All commands and writes require local approval.")
+    if input("Type CONNECT to continue: ").strip()!="CONNECT":return
+    if x.engine:
+        executable=shutil.which("node")
+        if not executable:raise SystemExit("Node.js is required.")
+        cmd=[executable,str(Path(x.engine).resolve(strict=True))]
+    else:
+        npx=shutil.which("npx") or shutil.which("npx.cmd")
+        if not npx:raise SystemExit("Install Node.js 22+ (includes npm and npx).")
+        cmd=[npx,"--yes","@wonderwhy-er/desktop-commander@0.3.9"]
+    print("Starting the open-source MCP engine…")
+    eng=Engine(cmd,dirs)
+    stop=threading.Event()
+    try:
+        if x.pair:
+            d=http(base,"/agent/pair",body={"code":x.pair,"name":x.name,"os":platform.system()+" "+platform.release()});d["server"]=base;save(d)
+        elif STORE.exists():
+            d=json.loads(STORE.read_text())
+            if d.get("server")!=base:raise SystemExit("Session is bound to another server. Pair again with a fresh code.")
+        else:raise SystemExit("Create a pairing code in your MyDX dashboard, then run with --pair.")
+        token=d["token"]
+        http(base,"/agent/heartbeat",token,{"tools":eng.tools})
+        print("Device online. Keep this terminal open; Ctrl+C disconnects it.")
+        def beat():
+            while not stop.wait(15):
+                try:http(base,"/agent/heartbeat",token,{"tools":eng.tools})
+                except urllib.error.HTTPError as e:
+                    if e.code==401:print("Device was revoked; disconnecting.");stop.set();return
+                except Exception:pass
+        threading.Thread(target=beat,daemon=True).start()
+        while not stop.is_set():
+            try:
+                c=http(base,"/agent/poll",token).get("call")
+                if not c:continue
+                allowed={t["name"] for t in eng.tools}
+                name=c["tool"];args=c["arguments"];start=time.monotonic()
+                print("\nRequest:",name,"\nArguments:",json.dumps(args,ensure_ascii=False)[:5000])
+                approved=name in allowed and ((x.approve_read_only and name in READ_ONLY) or input("Approve this specific call? [y/N] ").strip().lower()=="y")
+                if stop.is_set() or time.monotonic()-start>540:result=err("Request expired or device disconnected.")
+                elif not approved:result=err("Device owner denied the request.")
+                else:
+                    try:result=eng.req("tools/call",{"name":name,"arguments":args})
+                    except Exception as e:result=err(str(e))
+                http(base,"/agent/result",token,{"id":c["id"],"result":result})
+                print("Result returned.")
+            except urllib.error.HTTPError as e:
+                if e.code==401:print("Device authorization expired or was revoked.");break
+                print("Server response:",e.code);time.sleep(3)
+            except (OSError,ValueError,RuntimeError) as e:
+                print("Connection interrupted:",type(e).__name__);time.sleep(3)
+    except KeyboardInterrupt:print("\nDisconnected.")
+    finally:stop.set();eng.close()
+if __name__=="__main__":main()
