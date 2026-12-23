@@ -294,6 +294,11 @@ export class DesktopCommanderIntegration {
         return null;
     }
 
+    async myDXTools() {
+        await this.ensureReady();
+        return (await this.mcpClient!.listTools()).tools;
+    }
+
     async callClientTool(toolName: string, args: any, metadata?: any) {
         // Restart the child if it died since the last call, so a one-off crash
         // costs one failed call instead of wedging the device until a human

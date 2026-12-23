@@ -108,3 +108,10 @@ export function getRemoteDeviceConfigDirectory(home = os.homedir()): string {
 export function getRemoteDeviceConfigPath(home = os.homedir()): string {
     return path.join(getRemoteDeviceConfigDirectory(home), "device.json");
 }
+
+/** Dedicated trust boundary: never redirect a Desktop Commander session to MyDX. */
+export function validateMyDXOrigin(value: string): string {
+    const u = parseTrustedEndpoint(value, 'MyDX endpoint');
+    if (u.origin !== 'https://mcp.skyfalcon.ir' || u.pathname !== '/') throw new Error('Expected https://mcp.skyfalcon.ir');
+    return u.origin;
+}
