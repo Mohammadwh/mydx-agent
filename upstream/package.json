@@ -1,6 +1,6 @@
 {
   "name": "mydx-remote-agent",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "MyDX terminal transport for Desktop Commander",
   "mcpName": "io.github.wonderwhy-er/desktop-commander",
   "license": "MIT",

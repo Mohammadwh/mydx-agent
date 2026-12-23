@@ -1,9 +1,9 @@
-# MyDX Remote Agent 0.9.0
+# MyDX Remote Agent 0.9.1
 
 This terminal client uses the Desktop Commander MCP 0.3.9 engine (upstream revision f293ae3). It requires Node.js 22.12 or newer with npm. Use the versioned command in Devices once the gateway operator has installed the matching bundle.
 
 ```sh
-npx --yes --allow-remote=root --package=https://mcp.skyfalcon.ir/download/mydx-remote-agent-0.9.0.tgz mydx
+npx --yes --allow-remote=root --package=https://mcp.skyfalcon.ir/download/mydx-remote-agent-0.9.1.tgz mydx
 ```
 
 Open the full verification link in a trusted browser, sign in, match the code and verify the computer. Check the account printed in the terminal. Only approve your own devices. While this terminal is connected, authorized clients can run commands and modify files with your OS permissions without a prompt for each operation. File-tool settings do not isolate shell commands.
@@ -23,6 +23,10 @@ By default, file tools use your existing Desktop Commander settings. An empty di
 
 Before changing settings, use `get_config` to check the selected device. A `set_config_value` request requires separate approval in the MyDX workspace. Verify the proposed value and device before approving it, then check the original request with `get_tool_result`. Configurable fields are the read and write line limits (1–100000), a supported default shell and 1–32 absolute paths to existing directories below the filesystem root. Blocked commands and telemetry cannot be changed through this tool.
 
+## PDF rendering on Linux
+
+Markdown to PDF uses cached or system Chrome/Chromium first. On Linux, if neither is available and Firefox is installed at `/usr/bin/firefox`, the agent runs headless Firefox with a new temporary profile for each render. It uses Firefox’s native print styling. Page breaks, fonts and other print details may differ from Chrome, and media emulation requests do not apply. If neither browser is available, the existing Chrome installation path applies.
+
 ## Diagnostics
 
 Append `--report` to run a standalone health check. It sends the OS family, Node major, MyDX version, stage and HTTP status (0 if unavailable) to the MyDX gateway and prints a report ID. It does not open a session or send logs, credentials, command arguments, filenames or the computer name. A working connection is required to receive the ID.
@@ -37,6 +41,7 @@ npm ci
 cd ..
 node pack.mjs
 node test-transport.mjs
+node test-firefox-pdf.mjs
 ```
 
-The test uses temporary files, a mock engine and a simulated gateway. To test the built client interactively, run `node upstream/dist/remote-device/mydx.js` in your own terminal. The client uses DeviceAuthenticator for the S256 browser flow and DesktopCommanderIntegration for tool calls. The service origin is pinned to https://mcp.skyfalcon.ir and is separate from the vendor's credentials. See upstream/LICENSE for the original MIT license.
+The transport test uses temporary files, a mock engine and a simulated gateway. The PDF test uses the real local Firefox when it is the applicable fallback, and checks extracted text with pdftotext when available. To test the built client interactively, run `node upstream/dist/remote-device/mydx.js` in your own terminal. The client uses DeviceAuthenticator for the S256 browser flow and DesktopCommanderIntegration for tool calls. The service origin is pinned to https://mcp.skyfalcon.ir and is separate from the vendor's credentials. See upstream/LICENSE for the original MIT license.

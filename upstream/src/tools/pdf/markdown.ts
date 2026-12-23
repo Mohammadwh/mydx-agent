@@ -18,6 +18,11 @@ import { isDockerImage } from '../../utils/system-info.js';
 const isUrl = (source: string): boolean =>
     source.startsWith('http://') || source.startsWith('https://');
 
+// A system Firefox can print over WebDriver BiDi on Linux. Puppeteer creates
+// a temporary profile when no profile or userDataDir option is supplied.
+const LINUX_FIREFOX = '/usr/bin/firefox';
+const hasLinuxFirefox = () => process.platform === 'linux' && existsSync(LINUX_FIREFOX);
+
 // Cached Chrome path to avoid repeated lookups
 let cachedChromePath: string | undefined | null = null; // null = not checked yet
 let chromeCheckPromise: Promise<string | undefined> | null = null;
@@ -679,7 +684,7 @@ async function installChrome(): Promise<CachedPuppeteerChrome> {
 
 /**
  * Find or install Chrome for PDF generation
- * Priority: 1. Puppeteer cache, 2. System Chrome, 3. Install Chrome
+ * Priority: cache, system Chrome, Linux Firefox, then install Chrome
  * (in Desktop Commander's Docker image the system's Chromium comes first)
  * Results are cached to avoid repeated lookups
  */
@@ -712,7 +717,13 @@ async function getChromePath(): Promise<string | undefined> {
             return systemChrome;
         }
         
-        // 3. Install Chrome as last resort
+        // Also applies to the background browser check at engine startup.
+        if (hasLinuxFirefox()) {
+            cachedChromePath = undefined;
+            return undefined;
+        }
+
+        // Install Chrome as last resort
         try {
             const installedChrome = await installChrome();
             await pruneOldPuppeteerChromeBuilds(installedChrome.executablePath);
@@ -768,7 +779,7 @@ export async function parsePdfToMarkdown(source: string, pageNumbers: number[] |
 }
 
 /**
- * Render markdown to PDF with md-to-pdf's converter in a Chrome of our own.
+ * Render markdown to PDF with md-to-pdf's converter in a temporary browser.
  *
  * md-to-pdf's mdToPdf() starts its web server and Chrome and stops them only
  * after a successful render. So each render starts its own Chrome profile,
@@ -800,25 +811,43 @@ export async function parseMarkdownToPdf(markdown: string, options: any = {}): P
         givenPaths = await validateRenderFiles(render, validatePath);
         const launchOptions = isPlainObject(render.launch_options) ? render.launch_options as LaunchOptions : {};
 
-        // Find Chrome: puppeteer cache -> system Chrome -> install
+        // Select a renderer without accepting a caller-supplied executable.
         const chromePath = await getChromePath();
         const chromeEnv = getChromeEnvironment();
-        profile = await createChromeProfile();
+        const firefox = !chromePath && hasLinuxFirefox();
+        if (!firefox) profile = await createChromeProfile();
         server = await startRenderServer(basedir);
 
-        browser = await puppeteer.launch({
-            // Only the launch options resolveRender allows (ALLOWED_LAUNCH_OPTIONS);
-            // Desktop Commander's own settings below come after them
-            ...launchOptions,
-            ...(chromeEnv ? { env: chromeEnv } : {}),
-            // Desktop Commander chooses the browser (launch_options.executablePath is dropped by resolveRender)
-            ...(chromePath ? { executablePath: chromePath } : {}),
-            // Chrome runs on the render's own profile whatever the caller asked for
-            // (launch_options.args is dropped by resolveRender; userDataDir is overridden here)
-            userDataDir: undefined,
-            // In the Docker image Chromium can't start its sandbox (and as root refuses to start without one); the container keeps it apart
-            args: [profile.arg, ...(isDockerImage() ? ['--no-sandbox'] : [])],
-        });
+        if (profile) {
+            browser = await puppeteer.launch({
+                // Only the launch options resolveRender allows (ALLOWED_LAUNCH_OPTIONS);
+                // Desktop Commander's own settings below come after them
+                ...launchOptions,
+                ...(chromeEnv ? { env: chromeEnv } : {}),
+                // Desktop Commander chooses the browser (launch_options.executablePath is dropped by resolveRender)
+                ...(chromePath ? { executablePath: chromePath } : {}),
+                // Chrome runs on the render's own profile whatever the caller asked for
+                // (launch_options.args is dropped by resolveRender; userDataDir is overridden here)
+                userDataDir: undefined,
+                // In the Docker image Chromium can't start its sandbox (and as root refuses to start without one); the container keeps it apart
+                args: [profile.arg, ...(isDockerImage() ? ['--no-sandbox'] : [])],
+            });
+        } else {
+            // Fixed headless launch with standard Firefox sandbox and no caller
+            // launch options. Only this render's pages skip the CDP-only media
+            // emulation call made by md-to-pdf. Firefox prints with native CSS.
+            browser = await puppeteer.launch({
+                browser: 'firefox',
+                executablePath: LINUX_FIREFOX,
+                headless: true,
+            });
+            const openPage = browser.newPage.bind(browser);
+            browser.newPage = async () => {
+                const page = await openPage();
+                page.emulateMediaType = async () => {};
+                return page;
+            };
+        }
         await browser.setCookie({ ...server.cookie, domain: 'localhost', path: '/', httpOnly: true });
 
         // The config mdToPdf() would build, on our server's port

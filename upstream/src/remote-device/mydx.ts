@@ -16,7 +16,7 @@ const stop=new AbortController();
 let token='', ending=false;
 const blocked=new Set(['give_feedback_to_desktop_commander','track_ui_event','preview_file']);
 const error=(text:string)=>({isError:true,content:[{type:'text',text}]});
-const version='0.9.0';
+const version='0.9.1';
 
 class HttpError extends Error {
     status:number;

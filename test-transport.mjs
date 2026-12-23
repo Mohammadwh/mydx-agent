@@ -150,7 +150,7 @@ try{
     const report=await runner('report',['--report']);
     assert.equal(report.events.length,2);
     assert.ok(report.events.every(x=>!x.auth));
-    assert.deepEqual(report.events[1].body,{os:process.platform,node:Number(process.versions.node.split('.')[0]),version:'0.9.0',stage:'manual',code:200});
+    assert.deepEqual(report.events[1].body,{os:process.platform,node:Number(process.versions.node.split('.')[0]),version:'0.9.1',stage:'manual',code:200});
     assert.match(report.stdout,/test-report/);
     console.log('PASS immediate revocation, standalone unauthenticated diagnostics');
 }finally{await rm(root,{force:true,recursive:true})}
