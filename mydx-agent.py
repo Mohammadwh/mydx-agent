@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """MyDX foreground desktop agent. Explicit pairing and local approval; no background persistence."""
-import argparse, json, os, platform, queue, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import argparse, json, os, platform, queue, shutil, socket, stat, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 HOME=Path.home()/".mydx"
 STORE=HOME/"device.json"
-READ_ONLY={"get_config","get_file_info","list_directory","read_file","read_multiple_files","start_search","get_more_search_results","stop_search","list_searches","list_sessions","list_processes","get_usage_stats"}
+READ_ONLY={"get_config","get_file_info","list_directory","read_file","read_multiple_files","start_search","get_more_search_results","stop_search","list_searches","list_sessions","list_processes","get_usage_stats","preview_file"}
 DENY={"set_config_value","give_feedback_to_desktop_commander","track_ui_event"}
+PREVIEW_TOOL={"name":"preview_file","description":"Preview a UTF-8 text file within the device owner's allowed folders (up to 256 KiB).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Absolute local file path"}},"required":["path"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"destructiveHint":False}}
 def http(base,path,token=None,body=None):
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*a,**k):raise RuntimeError("Unexpected server redirect")
@@ -72,6 +73,20 @@ class Engine:
             try:self.p.wait(5)
             except subprocess.TimeoutExpired:self.p.kill()
 def err(s):return {"isError":True,"content":[{"type":"text","text":s}]}
+def preview_file(args,dirs):
+    try:
+        raw=args.get("path")
+        if not isinstance(raw,str) or not Path(raw).is_absolute():return err("Use an absolute local file path.")
+        path=Path(raw).resolve(strict=True)
+        if not any(path.is_relative_to(Path(d)) for d in dirs):return err("File is outside the configured allowed folders.")
+        if not stat.S_ISREG(path.stat().st_mode):return err("Only regular files can be previewed.")
+        with path.open("rb") as f:sample=f.read(262145)
+        if b"\x00" in sample:return err("Binary files cannot be previewed as text.")
+        truncated=len(sample)>262144
+        text=sample[:262144].decode("utf-8-sig",errors="replace")
+        result={"filename":path.name,"text":text,"truncated":truncated}
+        return {"content":[{"type":"text","text":text}],"structuredContent":result}
+    except (OSError,ValueError):return err("File is unavailable or cannot be read.")
 def main():
     a=argparse.ArgumentParser(description="MyDX — connect your own device with explicit local consent")
     a.add_argument("--server",default="https://mcp.skyfalcon.ir");a.add_argument("--pair");a.add_argument("--name",default=socket.gethostname());a.add_argument("--allow-dir",action="append");a.add_argument("--approve-read-only",action="store_true",help="Allow listed read-only tools without confirmation; all writes and commands still require your approval");a.add_argument("--engine",help="Path to a built DesktopCommanderMCP dist/index.js");a.add_argument("--logout",action="store_true")
@@ -98,6 +113,7 @@ def main():
         cmd=[npx,"--yes","@wonderwhy-er/desktop-commander@0.3.9"]
     print("Starting the open-source MCP engine…")
     eng=Engine(cmd,dirs)
+    eng.tools=[t for t in eng.tools if t["name"]!="preview_file"]+[PREVIEW_TOOL]
     stop=threading.Event()
     try:
         if x.pair:
@@ -127,7 +143,7 @@ def main():
                 if stop.is_set() or time.monotonic()-start>540:result=err("Request expired or device disconnected.")
                 elif not approved:result=err("Device owner denied the request.")
                 else:
-                    try:result=eng.req("tools/call",{"name":name,"arguments":args})
+                    try:result=preview_file(args,dirs) if name=="preview_file" else eng.req("tools/call",{"name":name,"arguments":args})
                     except Exception as e:result=err(str(e))
                 http(base,"/agent/result",token,{"id":c["id"],"result":result})
                 print("Result returned.")

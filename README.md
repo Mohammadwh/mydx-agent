@@ -25,3 +25,6 @@ The launcher also supports the pinned @wonderwhy-er/desktop-commander@0.3.9 npm 
 
 ## Provenance
 MyDX's independent relay launcher is `mydx-agent.py`. The unmodified upstream local MCP engine snapshot is included under `upstream/` from https://github.com/wonderwhy-er/DesktopCommanderMCP at commit f293ae3; its MIT license and original attribution are in `upstream/LICENSE`. The original hosted remote service is not included or reproduced. The MyDX server is a separate private repository. Do not publish pairing codes, access tokens, or the `~/.mydx/device.json` session file.
+
+## 0.3 updates
+The desktop launcher offers scoped UTF-8 file previews (up to 256 KiB) and explicitly approved MCP calls. Python 3.10+ and Node.js 22+ are required. The optional installer scripts install only the current-user launcher, without services or automatic startup. Use a fresh pairing code from https://mcp.skyfalcon.ir and select only your intended folder. The source of the MIT-licensed upstream engine remains in upstream/; review its LICENSE. Native signed installer packages are not included.

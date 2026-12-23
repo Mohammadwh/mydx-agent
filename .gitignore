@@ -9,3 +9,11 @@ dist/
 *.key
 device.json
 .mydx/
+
+client_secret_*.json
+*.env
+*.sqlite3*
+ssh.txt
+admin-access.txt
+*.pem
+*.key
